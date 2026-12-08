@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -25,17 +26,15 @@ def load_training_data(path: str | Path) -> pd.DataFrame:
     if not path.is_file():
         raise FileNotFoundError(f"Training CSV not found: {path}")
     frame = pd.read_csv(path)
-    required = {TARGET}
-    missing = required.difference(frame.columns)
-    if missing:
-        raise ValueError(f"Training data is missing required column(s): {sorted(missing)}")
+    if TARGET not in frame.columns:
+        raise ValueError(f"Training data is missing required column(s): ['{TARGET}']")
     if frame.empty:
         raise ValueError("Training data is empty.")
-    frame = frame.loc[frame[TARGET].notna()].copy()
     frame[TARGET] = pd.to_numeric(frame[TARGET], errors="coerce")
-    frame = frame.loc[frame[TARGET].notna() & (frame[TARGET] > 0)].copy()
+    valid_target = frame[TARGET].notna() & np.isfinite(frame[TARGET]) & (frame[TARGET] > 0)
+    frame = frame.loc[valid_target].copy()
     if frame.empty:
-        raise ValueError("No rows with a valid positive SalePrice were found.")
+        raise ValueError("No rows with a valid finite positive SalePrice were found.")
     return frame
 
 
@@ -51,6 +50,18 @@ def split_features_target(frame: pd.DataFrame):
     return X, y
 
 
+def _validate_model_parameters(n_estimators, max_depth, learning_rate, random_state):
+    if isinstance(n_estimators, bool) or not isinstance(n_estimators, int) or n_estimators < 1:
+        raise ValueError("n_estimators must be a positive integer.")
+    if isinstance(max_depth, bool) or not isinstance(max_depth, int) or max_depth < 1:
+        raise ValueError("max_depth must be a positive integer.")
+    if (isinstance(learning_rate, bool) or not isinstance(learning_rate, (int, float))
+            or not math.isfinite(float(learning_rate)) or learning_rate <= 0):
+        raise ValueError("learning_rate must be a finite positive number.")
+    if isinstance(random_state, bool) or not isinstance(random_state, int):
+        raise ValueError("random_state must be an integer.")
+
+
 def build_model(
     *,
     n_estimators: int = 500,
@@ -59,8 +70,7 @@ def build_model(
     random_state: int = 42,
 ) -> Pipeline:
     """Build a leakage-safe preprocessing + XGBoost regression pipeline."""
-    numeric_features = None
-    categorical_features = None
+    _validate_model_parameters(n_estimators, max_depth, learning_rate, random_state)
 
     numeric_pipeline = Pipeline([
         ("imputer", SimpleImputer(strategy="median", keep_empty_features=True)),
@@ -106,13 +116,22 @@ def make_column_selector_categorical():
 def predict_original_scale(model: Pipeline, features: pd.DataFrame) -> np.ndarray:
     """Predict log1p(SalePrice), then invert the transform to dollar prices."""
     log_predictions = np.asarray(model.predict(features), dtype=float)
-    prices = np.expm1(log_predictions)
+    if not np.isfinite(log_predictions).all():
+        raise ValueError("Model produced non-finite log-price predictions.")
+    with np.errstate(over="ignore", invalid="ignore"):
+        prices = np.expm1(log_predictions)
+    if not np.isfinite(prices).all():
+        raise ValueError("Model predictions overflowed the original price scale.")
     return np.maximum(prices, 0.0)
 
 
 def calculate_metrics(actual: pd.Series | np.ndarray, predicted: np.ndarray) -> dict[str, float]:
     actual_values = np.asarray(actual, dtype=float)
     predicted_values = np.asarray(predicted, dtype=float)
+    if actual_values.size == 0 or actual_values.shape != predicted_values.shape:
+        raise ValueError("Actual and predicted values must be non-empty arrays with matching shapes.")
+    if not np.isfinite(actual_values).all() or not np.isfinite(predicted_values).all():
+        raise ValueError("Actual and predicted values must all be finite.")
     rmse = float(np.sqrt(mean_squared_error(actual_values, predicted_values)))
     return {
         "mae": float(mean_absolute_error(actual_values, predicted_values)),
@@ -133,11 +152,13 @@ def train_model(
     validation_size: float = 0.2,
 ) -> dict[str, Any]:
     """Evaluate on a holdout split, then refit on all rows and persist the model bundle."""
+    _validate_model_parameters(n_estimators, max_depth, learning_rate, random_state)
+    if (isinstance(validation_size, bool) or not isinstance(validation_size, (int, float))
+            or not math.isfinite(float(validation_size)) or not 0.05 <= validation_size <= 0.5):
+        raise ValueError("validation_size must be a finite number between 0.05 and 0.5.")
+
     frame = load_training_data(data_path)
     X, y = split_features_target(frame)
-    if not 0.05 <= validation_size <= 0.5:
-        raise ValueError("validation_size must be between 0.05 and 0.5.")
-
     X_train, X_valid, y_train, y_valid = train_test_split(
         X, y, test_size=validation_size, random_state=random_state
     )
@@ -183,7 +204,7 @@ def train_model(
     if metrics_path is not None:
         metrics_path = Path(metrics_path)
         metrics_path.parent.mkdir(parents=True, exist_ok=True)
-        metrics_path.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+        metrics_path.write_text(json.dumps(metrics, indent=2, allow_nan=False), encoding="utf-8")
 
     return {
         "metrics": metrics,
@@ -213,7 +234,6 @@ def prepare_prediction_features(frame: pd.DataFrame, bundle: dict[str, Any]) -> 
     features = frame.drop(columns=[TARGET, ID_COLUMN], errors="ignore").copy()
     expected = list(bundle["feature_columns"])
     missing = [column for column in expected if column not in features.columns]
-    extra = [column for column in features.columns if column not in expected]
     if missing:
         raise ValueError(f"Prediction CSV is missing required feature columns: {missing[:10]}")
     # Preserve training-time feature order and ignore unrelated columns.
