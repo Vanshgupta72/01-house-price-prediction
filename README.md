@@ -4,6 +4,23 @@
 
 A reproducible regression project using an end-to-end scikit-learn preprocessing pipeline and XGBoost. It includes a separate Ford used-car price prediction project.
 
+## Ames model workflow
+
+```mermaid
+flowchart TD
+    A[Ames housing CSV] --> B[Schema and target validation]
+    B --> C[Train / validation split]
+    C --> D[Column-aware preprocessing pipeline]
+    D --> E[XGBoost regression]
+    E --> F[Holdout metrics in original price scale]
+    F --> G[Refit final pipeline on all labeled rows]
+    G --> H[Save model bundle and metadata]
+    H --> I[Validate prediction input schema]
+    I --> J[CSV inference]
+```
+
+Preprocessing is fitted within the pipeline to avoid leaking validation information into training. The diagram describes the Ames house-price workflow; the separate Ford car project has its own data and model flow.
+
 ## Main project: Ames House Price Prediction
 
 ### What was fixed and improved
