@@ -1,5 +1,7 @@
 # House Price Prediction — XGBoost
 
+[![CI](https://github.com/Vanshgupta72/01-house-price-prediction/actions/workflows/ci.yml/badge.svg)](https://github.com/Vanshgupta72/01-house-price-prediction/actions/workflows/ci.yml)
+
 A reproducible regression project using an end-to-end scikit-learn preprocessing pipeline and XGBoost. It includes a separate Ford used-car price prediction project.
 
 ## Main project: Ames House Price Prediction
