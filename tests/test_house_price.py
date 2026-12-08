@@ -81,3 +81,30 @@ class HousePriceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_model_parameter_validation(self):
+        for kwargs in (
+            {"n_estimators": 0},
+            {"max_depth": -1},
+            {"learning_rate": float("nan")},
+            {"learning_rate": float("inf")},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    build_model(**kwargs)
+
+    def test_training_rejects_non_finite_sale_prices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "train.csv"
+            pd.DataFrame({
+                "GrLivArea": [1000, 1200, 1400],
+                "SalePrice": [100000, float("inf"), 150000],
+            }).to_csv(path, index=False)
+            frame = load_training_data(path)
+            self.assertEqual(len(frame), 2)
+            self.assertTrue(np.isfinite(frame["SalePrice"]).all())
+
+    def test_metrics_reject_non_finite_values(self):
+        with self.assertRaises(ValueError):
+            calculate_metrics([100, float("nan")], np.array([100, 120]))
