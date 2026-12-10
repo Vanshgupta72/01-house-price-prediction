@@ -79,10 +79,6 @@ class HousePriceTests(unittest.TestCase):
         self.assertGreater(metrics["rmse"], 0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_model_parameter_validation(self):
         for kwargs in (
             {"n_estimators": 0},
@@ -108,3 +104,7 @@ if __name__ == "__main__":
     def test_metrics_reject_non_finite_values(self):
         with self.assertRaises(ValueError):
             calculate_metrics([100, float("nan")], np.array([100, 120]))
+
+
+if __name__ == "__main__":
+    unittest.main()
